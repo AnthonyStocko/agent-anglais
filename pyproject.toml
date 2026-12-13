@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-anglais"
+version = "0.1.0"
+description = "Agent anglais : professeur d'anglais oral pour préparer un entretien d'embauche en anglais"
+requires-python = ">=3.9"
+# SDK officiel de l'API Claude : conversation et corrections par Claude Haiku (flux de la réponse, jetons).
+dependencies = ["anthropic>=2.20"]   # version vérifiée (output_config, flux)
+
+[project.optional-dependencies]
+# Reconnaissance et synthèse vocales en local, là où tourne la boucle audio (sur le serveur P2) :
+# pip install "agent-anglais[voix]". Importées seulement au premier usage.
+voix = ["faster-whisper>=1.1", "piper-tts>=1.3"]
+
+[tool.setuptools]
+packages = ["agent_anglais"]
