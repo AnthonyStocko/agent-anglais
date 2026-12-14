@@ -448,7 +448,8 @@ class TestSecurite(Base):
         sortie = io.StringIO()
         with contextlib.redirect_stdout(sortie):
             r = self.ouvrir()
-        self.assertIn("ne répond pas", r["erreur"])
+        self.assertIn("Erreur inattendue", r["erreur"])
+        self.assertIn("RuntimeError", r["erreur"])
         self.assertNotIn(CLE, json.dumps(r))
         self.assertNotIn(CLE, sortie.getvalue())
         self.assertNotIn("invalid", sortie.getvalue())
@@ -456,6 +457,29 @@ class TestSecurite(Base):
             with self.assertRaises(anglais.ErreurAnglais) as e:
                 anglais.comment_dire("recette")
         self.assertNotIn(CLE, str(e.exception))
+
+    def test_erreur_du_modele_dit_sa_cause_sans_son_texte(self):
+        class ErreurApi(Exception):
+            def __init__(self, statut):
+                super().__init__(f"texte secret {CLE}")
+                self.status_code = statut
+
+        class APIConnectionError(Exception):
+            pass
+
+        attendus = [(ErreurApi(401), "Clé de l'API Claude refusée"), (ErreurApi(403), "n'a pas le droit"),
+                    (ErreurApi(404), "inconnu de l'API Claude"), (ErreurApi(400), "crédit"),
+                    (ErreurApi(429), "Limite d'appels"), (ErreurApi(529), "code 529"),
+                    (APIConnectionError(f"texte secret {CLE}"), "injoignable")]
+        for erreur, attendu in attendus:
+            with self.subTest(attendu=attendu):
+                self.client.erreur = erreur
+                sortie = io.StringIO()
+                with contextlib.redirect_stdout(sortie):
+                    with self.assertRaises(anglais.ErreurAnglais) as e:
+                        anglais.comment_dire("recette")
+                self.assertIn(attendu, str(e.exception))
+                self.assertNotIn("texte secret", str(e.exception) + sortie.getvalue())
 
     def test_rien_de_secret_sur_disque_ni_dans_le_schema(self):
         self.ouvrir()
