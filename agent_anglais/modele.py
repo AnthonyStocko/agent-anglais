@@ -54,11 +54,39 @@ def _usage(message):
     return entree, getattr(usage, "output_tokens", 0) or 0
 
 
+def _cause(e):
+    """Message qui dit la cause d'un échec de l'API Claude, d'après son code HTTP ou son type seulement : le texte
+    de l'erreur n'est jamais lu ni montré."""
+    statut = getattr(e, "status_code", None)
+    types_erreur = {t.__name__ for t in type(e).__mro__}
+    if statut == 401:
+        return ("Clé de l'API Claude refusée : vérifie ANTHROPIC_API_KEY dans la configuration de l'agent anglais "
+                "(clé révoquée, incomplète ou d'un autre compte).")
+    if statut == 403:
+        return "Cette clé de l'API Claude n'a pas le droit d'utiliser ce modèle (droits de l'espace de travail)."
+    if statut == 404:
+        return (f"Modèle « {config.modele_llm()} » inconnu de l'API Claude : vérifie ANGLAIS_MODELE_LLM dans la "
+                "configuration de l'agent anglais.")
+    if statut == 400:
+        return ("Demande refusée par l'API Claude (code 400) : le plus souvent, le crédit du compte de la clé est "
+                "épuisé (console Anthropic, « Billing »).")
+    if statut == 429:
+        return "Limite d'appels de l'API Claude atteinte : réessaie dans une minute."
+    if isinstance(statut, int) and statut >= 500:
+        return f"L'API Claude est indisponible ou surchargée (code {statut}) : réessaie dans un instant."
+    if types_erreur & {"APITimeoutError", "APIConnectionError"}:
+        return ("L'API Claude est injoignable depuis le serveur (réseau, pare-feu ou délai dépassé) : réessaie dans "
+                "un instant.")
+    return f"Erreur inattendue de l'agent anglais en appelant le modèle ({type(e).__name__})."
+
+
 def _erreur(e):
     if isinstance(e, ErreurAnglais):
         return e
-    print(f"Agent anglais : appel au modèle en échec ({type(e).__name__})", flush=True)
-    return ErreurAnglais("Le modèle de conversation ne répond pas : réessaie dans un instant.")
+    statut = getattr(e, "status_code", None)
+    print(f"Agent anglais : appel au modèle en échec ({type(e).__name__}"
+          f"{f', code {statut}' if isinstance(statut, int) else ''})", flush=True)
+    return ErreurAnglais(_cause(e))
 
 
 def flux(systeme, messages, mesure, max_tokens=600):
