@@ -106,9 +106,9 @@ def preparer_seance(type_seance=None, voix=None, duree_min=None, theme=None):
     donnees = stockage.lire()
     p = _parametres(donnees, type_seance, voix, duree_min, theme)
     abandonnee = _verifier_libre(donnees)
-    if not config.cle_api() and config.branchement("client_llm") is None:
-        raise ErreurAnglais("Clé de l'API Claude absente : renseigne ANTHROPIC_API_KEY dans la configuration de "
-                            "l'agent anglais.")
+    manque = config.acces_modele()
+    if manque:
+        raise ErreurAnglais(manque)
     voix_libelle = synthese.VOIX[p["voix"]]["libelle"]
     resume = (f"Séance de {p['duree_min']} minutes, jour {p['jour']}/{len(plan.JOURS)} du programme : "
               f"{p['libelle']} — « {p['theme']} ». Voix {voix_libelle}, débit {p['vitesse']:g}. "

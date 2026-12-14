@@ -183,11 +183,26 @@ class TestSeances(Base):
         with self.assertRaises(anglais.ErreurAnglais):
             anglais.preparer_seance(duree_min=45)
 
-    def test_sans_cle_api(self):
+    def test_sans_jeton_claude_code(self):
         config._etat["client_llm"], config._etat["client_fourni"] = None, False
-        anglais.configurer({"ANGLAIS_DIR": self.dossier.name})
-        with self.assertRaises(anglais.ErreurAnglais) as e:
-            anglais.preparer_seance()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": "", "ANGLAIS_MOTEUR": ""}):
+            anglais.configurer({"ANGLAIS_DIR": self.dossier.name})
+            with self.assertRaises(anglais.ErreurAnglais) as e:
+                anglais.preparer_seance()
+            self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", str(e.exception))
+            anglais.configurer({"ANGLAIS_DIR": self.dossier.name, "CLAUDE_CODE_OAUTH_TOKEN": CLE.replace(
+                "sk-ant-", "sk-ant-api03-")})
+            with self.assertRaises(anglais.ErreurAnglais) as e:
+                anglais.preparer_seance()
+            self.assertIn("jeton d'abonnement", str(e.exception))
+            self.assertNotIn(CLE[8:], str(e.exception))
+
+    def test_sans_cle_api_en_moteur_api(self):
+        config._etat["client_llm"], config._etat["client_fourni"] = None, False
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}):
+            anglais.configurer({"ANGLAIS_DIR": self.dossier.name, "ANGLAIS_MOTEUR": "api"})
+            with self.assertRaises(anglais.ErreurAnglais) as e:
+                anglais.preparer_seance()
         self.assertIn("ANTHROPIC_API_KEY", str(e.exception))
 
     def test_demarrer_dit_l_accueil_phrase_par_phrase_des_le_flux(self):
@@ -437,6 +452,113 @@ class TestBilanEtMemoire(Base):
         anglais.memoriser(self.id)
         self.assertEqual(len(ecrits), 3)
         self.assertEqual(len(set(ecrits)), 3)
+
+
+# ---------- Claude Code (abonnement) ----------
+
+JETON_CC = "sk-ant-oat01-jetonDeTestQuiNeDoitJamaisSortir"
+
+
+class ProcessusSimule:
+    """Faux `claude -p --output-format stream-json` : rend les lignes prévues, note la commande et l'entrée."""
+
+    def __init__(self, test, lignes, code=0):
+        self.test, self.code, self.returncode = test, code, None
+        self.stdin = io.StringIO()
+        self.stdin.close = lambda: test.cc_entrees.append(self.stdin.getvalue())
+        self.stdout = iter(lignes)
+
+    def wait(self, timeout=None):
+        self.returncode = self.code
+        return self.code
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
+
+
+def _evenements(morceaux, resultat):
+    lignes = [json.dumps({"type": "system", "subtype": "init"}) + "\n"]
+    for m in morceaux:
+        lignes.append(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+                                                                     "delta": {"type": "text_delta", "text": m}}}))
+    lignes.append(json.dumps(dict({"type": "result"}, **resultat)))
+    return lignes
+
+
+class TestClaudeCode(Base):
+
+    def setUp(self):
+        super().setUp()
+        config._etat["client_llm"], config._etat["client_fourni"] = None, False
+        anglais.configurer(dict(self.valeurs, CLAUDE_CODE_OAUTH_TOKEN=JETON_CC))
+        self.cc_commandes, self.cc_entrees, self.cc_env, self.cc_lignes, self.cc_code = [], [], [], [], 0
+        self.cc_reponses = []
+        self.patches = [mock.patch("shutil.which", return_value="/usr/bin/claude"),
+                        mock.patch("agent_anglais.modele.subprocess.Popen", side_effect=self._popen)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        super().tearDown()
+
+    def _popen(self, commande, **kw):
+        self.cc_commandes.append(commande)
+        self.cc_env.append(kw.get("env"))
+        lignes = self.cc_reponses.pop(0) if self.cc_reponses else _evenements(
+            ["Hello! Nice to meet you. ", "Tell me about yourself?"],
+            {"subtype": "success", "is_error": False, "usage": {"input_tokens": 120, "output_tokens": 15}})
+        return ProcessusSimule(self, lignes, self.cc_code)
+
+    def test_seance_par_l_abonnement(self):
+        r = self.ouvrir()
+        self.assertIn("Tell me about yourself?", r["resume"])
+        commande = self.cc_commandes[0]
+        self.assertEqual(commande[:2], ["/usr/bin/claude", "-p"])
+        for option in ("--no-session-persistence", "--include-partial-messages", "--strict-mcp-config"):
+            self.assertIn(option, commande)
+        self.assertEqual(commande[commande.index("--tools") + 1], "")
+        self.assertEqual(commande[commande.index("--model") + 1], "claude-haiku-5-5")
+        self.assertEqual(self.cc_env[0]["CLAUDE_CODE_OAUTH_TOKEN"], JETON_CC)
+        self.assertNotIn(JETON_CC, json.dumps(commande))
+        self.assertEqual(self.client.appels, [])   # rien par l'API
+        self.assertEqual(self.jetons[-1]["jetons_entree"], 120)
+        self.assertEqual([e["phrase"] for e in self.sorties if e["type"] == "audio"][:1], ["Hello!"])
+
+    def test_l_historique_passe_dans_l_invite(self):
+        s = self.ouvrir()
+        anglais.tour_texte(s["id"], "I am a project manager.")
+        invite = self.cc_entrees[-1]
+        self.assertIn("Teacher (you): Hello! Nice to meet you.", invite)
+        self.assertTrue(invite.rstrip().endswith("Reply as the teacher."))
+        self.assertIn("I am a project manager.", invite)
+
+    def test_echecs_dits_sans_leur_texte(self):
+        cas = [({"is_error": True, "result": f"Invalid API key {JETON_CC} · Please run /login"}, "Jeton Claude Code"),
+               ({"is_error": True, "result": f"Claude AI usage limit reached {JETON_CC}"}, "Limite d'usage"),
+               ({"is_error": True, "result": "API Error: 529 overloaded", "api_error_status": 529}, "surchargé"),
+               ({"is_error": True, "result": "quelque chose d'imprévu"}, "n'a pas pu répondre")]
+        for resultat, attendu in cas:
+            with self.subTest(attendu=attendu):
+                self.cc_reponses = [_evenements([], resultat)]
+                sortie = io.StringIO()
+                with contextlib.redirect_stdout(sortie):
+                    with self.assertRaises(anglais.ErreurAnglais) as e:
+                        anglais.comment_dire("recette")
+                self.assertIn(attendu, str(e.exception))
+                for texte in (str(e.exception), sortie.getvalue()):
+                    self.assertNotIn(JETON_CC, texte)
+                    self.assertNotIn("Please run", texte)
+
+    def test_moteur_api_garde_le_sdk(self):
+        anglais.configurer(dict(self.valeurs, ANGLAIS_MOTEUR="api"), client_llm=self.client)
+        self.ouvrir()
+        self.assertEqual(self.cc_commandes, [])
+        self.assertEqual(len(self.client.appels), 1)
 
 
 # ---------- sécurité ----------
