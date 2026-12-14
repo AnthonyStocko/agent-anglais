@@ -24,8 +24,16 @@ Avec la date de l'entretien (`ANGLAIS_DATE_ENTRETIEN`), le programme se cale pou
 28 jours, il commence plus loin. Sans date, il avance d'un jour par jour depuis la première séance. On peut aussi
 choisir un autre type, un thème, une voix ou une durée (5 à 20 minutes, 12 par défaut).
 
-Le professeur parle anglais, simplement, en deux ou trois phrases, une question à la fois ; il corrige au plus une
-erreur importante par tour, avec douceur, et donne un conseil de prononciation quand Whisper a hésité sur un mot.
+Le professeur parle anglais, simplement, en deux ou trois phrases, une question à la fois ; il fait d'abord avancer
+l'exercice, puis corrige au plus une erreur par tour, avec douceur et la règle en quelques mots. Il choisit la plus
+utile pour un entretien : grammaire, puis faux ami (« actually », « assist a meeting », « since three years »…), puis
+tournure trop française, puis naturel. Il signale une erreur qui revient (dans la séance ou d'après les progrès
+notés) et s'adapte au niveau : quand les phrases sont justes, il propose une version plus naturelle et dit
+précisément ce qui était bien. Environ un tour sur trois ou quatre, il glisse un court bonus : une expression du
+thème, une tournure plus native, ou un piège classique des francophones. Il donne aussi un conseil de prononciation
+quand Whisper a hésité sur un mot. Ces idées viennent de la skill
+[english-coach](https://github.com/tianmind-studio/english-coach), adaptée à l'oral. Dans le bilan, chaque erreur
+est classée (grammaire, mot, faux ami, tournure, naturel) et marquée « récurrente » si elle est revenue.
 Il s'appuie sur le profil et le parcours (espace « commun » de la mémoire), les points d'entretien à travailler
 d'agent-emploi (lecture seule) et les progrès déjà notés (espace « anglais »). Quand la durée est écoulée, il
 conclut.
