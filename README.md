@@ -114,7 +114,8 @@ Les règles qui s'imposent à toute modification du code sont dans [CLAUDE.md](C
 **L'agent chef** ([agent-manager](https://github.com/AnthonyStocko/agent-manager)), et lui seul : il installe ce
 dépôt comme dépendance et l'appelle dans son propre processus, comme l'agent devops. C'est lui qui le pilote,
 demande les confirmations, lui passe sa configuration chiffrée, sa mémoire et suit ses jetons. L'agent anglais
-n'appelle aucun autre agent ; il appelle seulement l'API Claude.
+n'appelle aucun autre agent ; il parle seulement à Claude : par Claude Code avec l'abonnement Claude (par défaut), ou
+par l'API Claude.
 
 L'agent chef fixe la version qu'il installe par un commit, dans son `requirements.txt` :
 
@@ -178,7 +179,9 @@ fichier `.env` dans l'agent.
 
 | Variable | Rôle |
 |---|---|
-| `ANTHROPIC_API_KEY` | **obligatoire**, secrète : clé de l'API Claude (conversation, corrections, bilan) |
+| `ANGLAIS_MOTEUR` | accès au modèle : `claude_code` (par défaut, l'abonnement Claude) ou `api` (crédit de la console Anthropic) |
+| `CLAUDE_CODE_OAUTH_TOKEN` | secret : jeton d'abonnement de `claude setup-token` ; vide, celui de l'agent chef. Nécessaire avec `claude_code` |
+| `ANTHROPIC_API_KEY` | secrète : clé de l'API Claude, seulement avec `ANGLAIS_MOTEUR=api` |
 | `ANGLAIS_MODELE_LLM` | modèle de conversation ; par défaut `claude-haiku-5-5` |
 | `ANGLAIS_DATE_ENTRETIEN` | date de l'entretien, `AAAA-MM-JJ` : compte à rebours et calage du programme |
 | `DATA_DIR` | dossier des données de l'agent chef (`/data` sur le serveur P2) ; l'agent écrit dans `DATA_DIR/anglais` |
@@ -206,7 +209,7 @@ Chaque voix « medium » pèse environ 63 Mo sur disque. piper-tts est sous lice
 
     python -m unittest discover -p 'test_*.py'
 
-Le modèle (API Claude), faster-whisper, Piper et la mémoire de l'agent chef y sont simulés : aucun appel réseau,
+Le modèle (API Claude et commande `claude`), faster-whisper, Piper et la mémoire de l'agent chef y sont simulés : aucun appel réseau,
 aucun modèle chargé.
 
 ## Fichiers
@@ -214,7 +217,8 @@ aucun modèle chargé.
 - `agent_anglais/__init__.py` : interface appelée par l'agent chef
 - `agent_anglais/oral.py` : séances, tours de parole, commandes, bilan, mémorisation
 - `agent_anglais/plan.py` : programme de 28 jours et consignes du modèle
-- `agent_anglais/modele.py` : Claude Haiku (flux, jetons rapportés à l'agent chef)
+- `agent_anglais/modele.py` : Claude Haiku, par Claude Code (abonnement) ou par l'API (flux, jetons rapportés à
+  l'agent chef)
 - `agent_anglais/transcription.py` : faster-whisper, confiance par mot, bascule mesurée
 - `agent_anglais/synthese.py` : Piper, voix, débit, cache de deux voix
 - `agent_anglais/audio.py` : prétraitement du micro, détection de fin de parole, diagnostic Bluetooth

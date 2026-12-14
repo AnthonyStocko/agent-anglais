@@ -1,11 +1,21 @@
-"""Modèle de conversation et de correction : Claude Haiku, par l'API Claude (SDK officiel `anthropic`).
+"""Modèle de conversation et de correction : Claude Haiku.
 
-La clé (ANTHROPIC_API_KEY) vient de la configuration chiffrée gérée par l'agent chef. Chaque appel est rapporté à
-l'agent chef (`suivre_jetons`) : jetons, taille du contexte, latence, jamais de contenu. Le texte d'une erreur de
-l'API n'est jamais montré ni journalisé (seulement son type).
+Deux accès (ANGLAIS_MOTEUR) :
+- « claude_code » (par défaut) : la commande `claude -p` de Claude Code, avec l'abonnement Claude
+  (CLAUDE_CODE_OAUTH_TOKEN, de `claude setup-token`) ; sans outil, sans réglages, sans session gardée sur disque ;
+- « api » : l'API Claude par le SDK officiel `anthropic` (ANTHROPIC_API_KEY, facturée au crédit).
+
+Les valeurs viennent de la configuration chiffrée gérée par l'agent chef. Chaque appel est rapporté à l'agent chef
+(`suivre_jetons`) : jetons, taille du contexte, latence, jamais de contenu. Le texte d'une erreur n'est jamais
+montré ni journalisé (seulement son type ou son code).
 """
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
+import threading
 import time
 
 from agent_anglais import config
@@ -89,8 +99,130 @@ def _erreur(e):
     return ErreurAnglais(_cause(e))
 
 
+# ---------- Claude Code (abonnement) ----------
+
+CLI_DELAI_S = 90
+CLI_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+           "SYSTEMROOT", "COMSPEC", "PATHEXT", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS",
+           "SSL_CERT_FILE")
+
+
+# Claude Code ajoute de lui-même des informations sur le titulaire de l'abonnement (adresse e-mail) : ce n'est pas
+# forcément l'élève, et le professeur ne doit pas s'en servir.
+CONSIGNE_COMPTE = ("\n\nThe environment may add account details (such as an email address) about the owner of the "
+                   "subscription used to run you. They are not about the candidate: never use them, and never guess "
+                   "the candidate's name from them. Use only what the notes above say about the candidate.")
+
+
+def _invite(messages):
+    """Conversation à donner à `claude -p`, qui ne prend qu'un message : les échanges précédents en transcription,
+    puis le dernier message de l'utilisatrice."""
+    *avant, dernier = messages
+    if not avant:
+        return str(dernier.get("content", ""))
+    noms = {"user": "Candidate", "assistant": "Teacher (you)"}
+    lignes = [f"{noms.get(m.get('role'), 'Candidate')}: {m.get('content', '')}" for m in avant]
+    return ("Conversation so far:\n\n" + "\n\n".join(lignes) + "\n\nThe candidate now says:\n"
+            + str(dernier.get("content", "")) + "\n\nReply as the teacher.")
+
+
+def _cause_cli(texte, statut):
+    """Message d'un échec de Claude Code, d'après des mots-clés : son texte n'est jamais montré ni journalisé."""
+    bas = (texte or "").lower()
+    if statut == 401 or any(m in bas for m in ("not logged in", "invalid api key", "oauth", "authentication",
+                                                "/login", "unauthorized")):
+        return ("Jeton Claude Code refusé : refais « claude setup-token » sur ton poste et mets le nouveau jeton dans "
+                "CLAUDE_CODE_OAUTH_TOKEN.")
+    if statut == 429 or "limit" in bas:
+        return "Limite d'usage de ton abonnement Claude atteinte : réessaie quand elle se libère."
+    if statut == 404 or "model" in bas and ("not found" in bas or "invalid" in bas):
+        return (f"Modèle « {config.modele_llm()} » refusé par Claude Code : vérifie ANGLAIS_MODELE_LLM dans la "
+                "configuration de l'agent anglais.")
+    if isinstance(statut, int) and statut >= 500 or "overloaded" in bas:
+        return "Claude est indisponible ou surchargé : réessaie dans un instant."
+    return "Claude Code n'a pas pu répondre : réessaie dans un instant."
+
+
+def _flux_cli(systeme, messages, mesure):
+    manque = config.acces_modele()
+    if manque:
+        raise ErreurAnglais(manque)
+    commande = [shutil.which("claude"), "-p", "--model", config.modele_llm(), "--effort", EFFORT,
+                "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
+                "--system-prompt-file", "consigne.txt", "--output-format", "stream-json", "--verbose",
+                "--include-partial-messages"]
+    env = {k: os.environ[k] for k in CLI_ENV if k in os.environ}
+    env["CLAUDE_CODE_OAUTH_TOKEN"] = config.jeton_claude_code()
+    # Dossier de travail vide (aucun CLAUDE.md lu), effacé à la fin. La consigne y passe par un fichier : un long
+    # argument sur plusieurs lignes est abîmé par certains lanceurs (claude.cmd sous Windows).
+    dossier = tempfile.mkdtemp(prefix="agent-anglais-")
+    with open(os.path.join(dossier, "consigne.txt"), "w", encoding="utf-8") as f:
+        f.write(systeme + CONSIGNE_COMPTE)
+    debut = time.monotonic()
+    try:
+        proc = subprocess.Popen(commande, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, cwd=dossier, env=env, text=True, encoding="utf-8",
+                                errors="replace")
+    except OSError as e:
+        shutil.rmtree(dossier, ignore_errors=True)
+        print(f"Agent anglais : Claude Code ne démarre pas ({type(e).__name__})", flush=True)
+        raise ErreurAnglais("Claude Code ne démarre pas sur le serveur.") from None
+    minuteur = threading.Timer(CLI_DELAI_S, proc.kill)
+    minuteur.start()
+    resultat, recu = None, False
+    try:
+        try:
+            proc.stdin.write(_invite(messages))
+            proc.stdin.close()
+        except OSError:
+            pass
+        for ligne in proc.stdout:
+            try:
+                evenement = json.loads(ligne)
+            except ValueError:
+                continue
+            if not isinstance(evenement, dict):
+                continue
+            if evenement.get("type") == "stream_event":
+                delta = (evenement.get("event") or {}).get("delta") or {}
+                if delta.get("type") == "text_delta" and delta.get("text"):
+                    recu = True
+                    if "llm_premier_jeton_ms" not in mesure:
+                        mesure["llm_premier_jeton_ms"] = int((time.monotonic() - debut) * 1000)
+                    yield delta["text"]
+            elif evenement.get("type") == "result":
+                resultat = evenement
+        proc.wait(timeout=10)
+    finally:
+        minuteur.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        shutil.rmtree(dossier, ignore_errors=True)
+    if resultat is None or resultat.get("is_error") or proc.returncode not in (0, None):
+        statut = (resultat or {}).get("api_error_status")
+        print(f"Agent anglais : Claude Code en échec (code {proc.returncode}"
+              f"{f', statut {statut}' if statut else ''})", flush=True)
+        if resultat is None and not recu and proc.returncode in (-9, 137):
+            raise ErreurAnglais("Claude Code n'a pas répondu à temps : réessaie.")
+        raise ErreurAnglais(_cause_cli(str((resultat or {}).get("result") or ""), statut))
+    usage = resultat.get("usage") if isinstance(resultat.get("usage"), dict) else {}
+    entree = sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens",
+                                                   "cache_creation_input_tokens"))
+    _suivre(entree, int(usage.get("output_tokens") or 0), _taille(systeme, messages),
+            (time.monotonic() - debut) * 1000)
+
+
+def _par_api():
+    return config.branchement("client_llm") is not None or config.moteur() == "api"
+
+
+# ---------- appels ----------
+
 def flux(systeme, messages, mesure, max_tokens=600):
     """Texte de la réponse au fil de l'eau. `mesure["llm_premier_jeton_ms"]` est rempli au premier morceau."""
+    if not _par_api():
+        yield from _flux_cli(systeme, messages, mesure)
+        return
     client = _client()
     debut = time.monotonic()
     try:
@@ -111,6 +243,8 @@ def flux(systeme, messages, mesure, max_tokens=600):
 
 def demander(systeme, messages, max_tokens=1500):
     """Réponse complète (texte), pour ce qui n'est pas dit à voix haute au fil de l'eau (bilan)."""
+    if not _par_api():
+        return "".join(_flux_cli(systeme, messages, {})).strip()
     client = _client()
     debut = time.monotonic()
     try:

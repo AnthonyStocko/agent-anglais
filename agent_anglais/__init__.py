@@ -3,7 +3,8 @@ de projet, agilité), en séances quotidiennes de 10 à 15 minutes, utilisables 
 
 Bibliothèque installée comme dépendance dans l'agent chef (agent-manager) et appelée dans son processus, sans
 serveur. Reconnaissance vocale faster-whisper et synthèse vocale Piper, en local (option « voix » du paquet) ;
-conversation et corrections par Claude Haiku (clé ANTHROPIC_API_KEY, dans la configuration chiffrée de l'agent chef).
+conversation et corrections par Claude Haiku, par Claude Code avec l'abonnement Claude (jeton CLAUDE_CODE_OAUTH_TOKEN)
+ou, en option, par l'API Claude (clé ANTHROPIC_API_KEY).
 
 Chaque fonction renvoie un dictionnaire avec une clé « resume » (texte prêt à afficher) ; `texte(resultat)` en fait
 un texte complet pour une discussion. Une action qui écrit se fait en deux temps : `preparer_...` vérifie et dit ce
@@ -88,8 +89,9 @@ def etat():
     if active:
         morceaux.append(f"Séance en cours : {active['id']} ({active['etat'].replace('_', ' ')}).")
     morceaux.append(f"{len(terminees)} séance(s) terminée(s).")
-    if not _config.cle_api():
-        morceaux.append("Clé de l'API Claude absente (ANTHROPIC_API_KEY).")
+    manque = _config.acces_modele()
+    if manque:
+        morceaux.append(manque)
     return {"resume": " ".join(morceaux), "jour": jour, "seance_du_jour": du_jour, "faite_aujourd_hui": faite,
             "date_entretien": entretien.isoformat() if entretien else "", "seance_en_cours":
             oral.vue(active) if active else None, "seances_terminees": len(terminees),

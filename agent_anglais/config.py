@@ -31,11 +31,24 @@ SCHEMA_CONFIGURATION = {
     "agent": "anglais",
     "description": "Réglages de l'agent anglais (bibliothèque exécutée dans l'agent chef) : professeur d'anglais oral.",
     "champs": {
+        "ANGLAIS_MOTEUR": {
+            "libelle": "Accès au modèle",
+            "secret": False,
+            "obligatoire": False,
+            "aide": "claude_code (par défaut) : ton abonnement Claude, par Claude Code. api : l'API Claude, "
+                    "facturée au crédit de la console Anthropic (clé ANTHROPIC_API_KEY).",
+        },
+        "CLAUDE_CODE_OAUTH_TOKEN": {
+            "libelle": "Jeton Claude Code",
+            "secret": True,
+            "obligatoire": False,
+            "aide": "« claude setup-token » sur ton poste, avec ton abonnement Claude. Vide : celui de l'agent chef.",
+        },
         "ANTHROPIC_API_KEY": {
             "libelle": "Clé de l'API Claude",
             "secret": True,
-            "obligatoire": True,
-            "aide": "Conversation et corrections par Claude Haiku. Clé créée dans la console Anthropic.",
+            "obligatoire": False,
+            "aide": "Seulement avec ANGLAIS_MOTEUR=api. Clé créée dans la console Anthropic.",
         },
         "ANGLAIS_MODELE_LLM": {
             "libelle": "Modèle de conversation",
@@ -186,6 +199,40 @@ def fixer(nom, objet):
 def cle_api():
     """Clé de l'API Claude. Jamais affichée ni journalisée."""
     return valeur("ANTHROPIC_API_KEY")
+
+
+MOTEURS = ("claude_code", "api")
+
+
+def moteur():
+    """Accès au modèle : « claude_code » (abonnement Claude, par la commande claude) ou « api » (clé de l'API)."""
+    choix = valeur("ANGLAIS_MOTEUR").lower().replace("-", "_")
+    return choix if choix in MOTEURS else "claude_code"
+
+
+def jeton_claude_code():
+    """Jeton d'abonnement de Claude Code (claude setup-token). Jamais affiché ni journalisé."""
+    return valeur("CLAUDE_CODE_OAUTH_TOKEN")
+
+
+def acces_modele():
+    """Ce qui manque pour parler au modèle (message prêt à afficher), ou chaîne vide si rien ne manque."""
+    if branchement("client_llm") is not None:
+        return ""
+    if moteur() == "api":
+        return "" if cle_api() else ("Clé de l'API Claude absente : renseigne ANTHROPIC_API_KEY dans la "
+                                     "configuration de l'agent anglais, ou passe ANGLAIS_MOTEUR à claude_code.")
+    jeton = jeton_claude_code()
+    if not jeton:
+        return ("Jeton Claude Code absent : renseigne CLAUDE_CODE_OAUTH_TOKEN (obtenu avec « claude setup-token », "
+                "ton abonnement Claude) dans la configuration de l'agent anglais ou de l'agent chef.")
+    if jeton.startswith("sk-ant-api"):
+        return ("CLAUDE_CODE_OAUTH_TOKEN contient une clé de l'API (sk-ant-api…), facturée au crédit : mets le "
+                "jeton d'abonnement (sk-ant-oat01-…) donné par « claude setup-token ».")
+    import shutil
+    if not shutil.which("claude"):
+        return "Claude Code est introuvable sur le serveur (commande claude) : il faut l'installer dans l'image."
+    return ""
 
 
 def modele_llm():

@@ -26,6 +26,11 @@ Règles non négociables :
 - **Jetons maîtrisés et suivis.** L'historique envoyé au modèle est une fenêtre glissante
   (`ANGLAIS_FENETRE_ECHANGES`). Chaque appel est rapporté à l'agent chef par `suivre_jetons` (jetons, taille,
   latence), sans aucun contenu. Modèle de conversation : Claude Haiku, effort `low`.
+- **Accès au modèle : l'abonnement Claude d'abord.** Par défaut (`ANGLAIS_MOTEUR=claude_code`), la commande `claude
+  -p` de Claude Code avec le jeton d'abonnement `CLAUDE_CODE_OAUTH_TOKEN` : sans outil (`--tools ""`), sans réglages
+  ni serveur MCP, sans session gardée sur disque (`--no-session-persistence`), dans un dossier temporaire vide
+  effacé après l'appel, avec la consigne qui interdit d'utiliser les informations de compte que Claude Code ajoute.
+  L'API Claude (`ANGLAIS_MOTEUR=api`, clé `ANTHROPIC_API_KEY`, facturée au crédit) reste une option.
 - **Latence : objectif de moins de 5 secondes** entre la fin de la phrase de l'utilisatrice et le début de la
   réponse vocale. Chaque étape (VAD, prétraitement, transcription, premier jeton, première phrase, synthèse de la
   première phrase) est mesurée et journalisée ; la synthèse part phrase par phrase dès le flux du modèle. Ne jamais
@@ -41,14 +46,16 @@ Règles non négociables :
   texte d'une erreur de l'API, de Whisper ou de Piper n'apparaît jamais dans une réponse ni un journal (son type
   seulement).
 - **Aucun secret** (clé, jeton, mot de passe) dans le dépôt, qui est public, ni dans une réponse, un message
-  d'erreur, un journal ou ses données. La clé `ANTHROPIC_API_KEY` vient de la configuration chiffrée de l'agent chef
-  (`configurer`) ; aucun fichier `.env`.
+  d'erreur, un journal ou ses données. Le jeton `CLAUDE_CODE_OAUTH_TOKEN` (ou la clé
+  `ANTHROPIC_API_KEY`) vient de la configuration chiffrée de l'agent chef (`configurer`) ; le jeton passe à Claude
+  Code par son environnement, jamais en argument ; aucun fichier `.env`.
 - **Bibliothèque, pas de serveur.** L'agent chef importe `configurer`, `SCHEMA_CONFIGURATION`, `ErreurAnglais`,
   `etat`, `programme`, `preparer_seance`, `demarrer_seance`, `tour_audio`, `tour_texte`, `terminer_seance`,
   `preparer_memorisation`, `memoriser`, `comment_dire`, `seances`, `seance`, `voix`, `mesures`, `diagnostic_audio`,
   `DetecteurParole` et `texte` : ne pas les renommer ni changer la forme de leur résultat (dictionnaire avec une clé
   `resume`) sans modifier aussi l'agent chef.
 - Imports absolus (`from agent_anglais import ...`) ; aucun module à la racine en dehors des tests. Dépendances :
-  `anthropic` seulement ; `faster-whisper` et `piper-tts` dans l'option « voix », importés au premier usage. Les
-  tests simulent le modèle, Whisper, Piper et la mémoire : aucun appel réseau, aucun modèle chargé.
+  `anthropic` seulement (et la commande `claude` de Claude Code, installée dans l'image de l'agent chef) ;
+  `faster-whisper` et `piper-tts` dans l'option « voix », importés au premier usage. Les
+  tests simulent le modèle (API et commande `claude`), Whisper, Piper et la mémoire : aucun appel réseau, aucun modèle chargé.
 - Avant de terminer : `python -m unittest discover -p 'test_*.py'`.
